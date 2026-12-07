@@ -1,0 +1,9 @@
+# virtual environments
+server/.venv/
+Clients/PythonClient/.venv/
+
+# Python cache
+__pycache__/
+
+# files uploaded by devices
+server/results/
