@@ -2,7 +2,7 @@ import time
 from datetime import datetime
 from typing import Any
 
-from method_trigger import Media, MethodTrigger
+from homebot_client import Media, MethodTrigger
 
 
 class TestAsyncMethod(MethodTrigger):

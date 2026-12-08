@@ -1,6 +1,6 @@
 from typing import Any
 
-from method_trigger import MethodTrigger
+from homebot_client import MethodTrigger
 
 
 class PrintMessage(MethodTrigger):

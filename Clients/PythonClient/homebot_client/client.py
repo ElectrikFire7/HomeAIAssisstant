@@ -1,23 +1,18 @@
 import asyncio
 import json
+import logging
 import socket
-import sys
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 
 import websockets
 
-from dispatcher import Dispatcher
-from message import InvalidMessage, Message
-from method_trigger import Media
-from Methods.print_message import PrintMessage
-from Methods.slow_report import SlowReport
-from Methods.test_async_method import TestAsyncMethod
-from result_channel import Result, ResultChannel
+from .dispatcher import Dispatcher
+from .message import InvalidMessage, Message
+from .method_trigger import Media, MethodTrigger
+from .result_channel import Result, ResultChannel
 
-DEFAULT_URL = "ws://127.0.0.1:8000/ws"
-DEVICE_NAME = socket.gethostname()
-DEVICE_DESCRIPTION = "Python client"
-MAX_WORKERS = 4
+logger = logging.getLogger(__name__)
 
 
 def execute(dispatcher: Dispatcher, message: Message) -> Result:
@@ -32,20 +27,45 @@ def execute(dispatcher: Dispatcher, message: Message) -> Result:
         json.dumps(result.data)  # fail here rather than while sending
         return result
     except Exception as e:
-        print(f"Trigger {message.key!r} failed: {e!r}", flush=True)
+        logger.exception("Trigger %r failed", message.key)
         return Result(message.request_id, "failed", error=repr(e))
 
 
-class Client:
-    def __init__(self, url: str, dispatcher: Dispatcher) -> None:
+class HomeBotClient:
+    """Connects to a HomeBot server and runs triggers when it asks.
+
+        HomeBotClient("ws://127.0.0.1:8000/ws", [MyTrigger()]).run()
+    """
+
+    def __init__(
+        self,
+        url: str,
+        triggers: Iterable[MethodTrigger],
+        *,
+        name: str | None = None,
+        description: str = "Python client",
+        max_workers: int = 4,
+    ) -> None:
         self._url = url
-        self._dispatcher = dispatcher
-        self._results = ResultChannel(url.rstrip("/") + "/results")
-        self._pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+        self._dispatcher = Dispatcher(*triggers)
+        self._name = name or socket.gethostname()
+        self._description = description
+        self._max_workers = max_workers
         self._identity: dict = {}  # device_id and token, reused on reconnect
         self._running: set[asyncio.Task] = set()
 
-    async def run(self) -> None:
+    def run(self) -> None:
+        """Run the client. Blocks until Ctrl+C."""
+        try:
+            asyncio.run(self._serve())
+        except KeyboardInterrupt:
+            pass
+
+    async def _serve(self) -> None:
+        # created here so that they belong to this run's event loop
+        self._results = ResultChannel(self._url.rstrip("/") + "/results")
+        self._pool = ThreadPoolExecutor(max_workers=self._max_workers)
+        logger.info("Registered triggers: %s", self._dispatcher.keys)
         sender = asyncio.create_task(self._results.run())
         try:
             # iterating over connect() reconnects with backoff
@@ -54,34 +74,34 @@ class Client:
                     await self._session(ws)
                 except websockets.ConnectionClosed:
                     pass
-                print("Connection lost, reconnecting", flush=True)
+                logger.warning("Connection lost, reconnecting")
                 await asyncio.sleep(1)
         finally:
             sender.cancel()
             self._pool.shutdown(wait=False, cancel_futures=True)
 
     async def _session(self, ws) -> None:
-        params = {"name": DEVICE_NAME, "description": DEVICE_DESCRIPTION}
+        params = {"name": self._name, "description": self._description}
         params.update(self._identity)
         await ws.send(json.dumps({"key": "register", "params": params}))
 
         reply = json.loads(await ws.recv())
         self._identity = {"device_id": reply["device_id"], "token": reply["token"]}
         self._results.set_credentials(**self._identity)
-        print(f"Connected as device {reply['device_id']}", flush=True)
+        logger.info("Connected as device %s", reply["device_id"])
 
         async for raw in ws:
             try:
                 message = Message.parse(raw)
             except InvalidMessage as e:
-                print(f"Ignoring invalid message ({e}): {raw!r}", flush=True)
+                logger.warning("Ignoring invalid message (%s): %r", e, raw)
                 continue
             await self._handle(ws, message)
 
     async def _handle(self, ws, message: Message) -> None:
         known = self._dispatcher.has(message.key)
         if not known:
-            print(f"No trigger registered for key {message.key!r}", flush=True)
+            logger.warning("No trigger registered for key %r", message.key)
         if message.request_id:
             ack = {"type": "ack", "request_id": message.request_id, "status": "ok"}
             if not known:
@@ -99,23 +119,3 @@ class Client:
         if message.request_id:  # broadcasts are fire-and-forget
             self._results.put(result)
 
-
-def main() -> None:
-    url = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_URL
-
-    # Register the methods this client supports here.
-    dispatcher = Dispatcher(
-        PrintMessage(),
-        SlowReport(),
-        TestAsyncMethod(),
-    )
-    print(f"Registered triggers: {dispatcher.keys}", flush=True)
-
-    try:
-        asyncio.run(Client(url, dispatcher).run())
-    except KeyboardInterrupt:
-        pass
-
-
-if __name__ == "__main__":
-    main()

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -7,6 +8,8 @@ import websockets
 
 CHUNK_BYTES = 64 * 1024
 RETRY_SECONDS = 2
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -55,7 +58,7 @@ class ResultChannel:
                         pending = await self._queue.get()
             except (OSError, websockets.WebSocketException) as e:
                 if pending:
-                    print(f"Result channel error, will retry: {e}", flush=True)
+                    logger.warning("Result channel error, will retry: %s", e)
                     await asyncio.sleep(RETRY_SECONDS)
 
     async def _send(self, ws, result: Result) -> None:
@@ -75,4 +78,4 @@ class ResultChannel:
 
         reply = json.loads(await ws.recv())
         # "rejected" is final: resending the same result would fail again
-        print(f"Result {result.request_id}: {reply['type']}", flush=True)
+        logger.info("Result %s: %s", result.request_id, reply["type"])

@@ -7,3 +7,7 @@ __pycache__/
 
 # files uploaded by devices
 server/results/
+
+# packaging output
+build/
+*.egg-info/

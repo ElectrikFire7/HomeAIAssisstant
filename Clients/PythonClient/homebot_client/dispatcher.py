@@ -1,7 +1,7 @@
 from typing import Any
 
-from message import Message
-from method_trigger import MethodTrigger
+from .message import Message
+from .method_trigger import MethodTrigger
 
 
 class Dispatcher:
