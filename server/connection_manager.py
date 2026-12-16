@@ -65,6 +65,19 @@ class ConnectionManager:
                 self.remove(websocket)
         return sent
 
+    async def send(self, device_id: str, data: dict) -> bool:
+        """Fire and forget: send a JSON message to one device, no ack awaited."""
+        entry = self._connections.get(device_id)
+        if entry is None:
+            return False
+        _, websocket = entry
+        try:
+            await websocket.send_json(data)
+        except Exception:
+            self.remove(websocket)
+            return False
+        return True
+
     async def send_command(self, device_id: str, command: dict, timeout: float) -> dict:
         """Send a command to one device and wait for its ack.
 

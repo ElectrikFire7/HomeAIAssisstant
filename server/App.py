@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 
+from Controller.agent_controller import agent_router
 from Controller.health_controller import health_router
 from Controller.results_controller import results_router
 from Controller.send_controller import send_router
@@ -12,6 +13,7 @@ app.include_router(ws_router)
 app.include_router(send_router)
 app.include_router(results_router)
 app.include_router(task_router)
+app.include_router(agent_router)
 
 
 if __name__ == "__main__":
