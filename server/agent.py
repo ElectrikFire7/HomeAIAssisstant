@@ -8,7 +8,7 @@ from ollama import AsyncClient
 
 from connection_manager import manager
 
-OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:5009")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3.5:9b")
 OLLAMA_THINK = os.getenv("OLLAMA_THINK", "0") == "1"
 MAX_STEPS = 5
@@ -19,7 +19,8 @@ SYSTEM_PROMPT = (
     "publish_to_device with the method name and its params. "
     "Messages are fire-and-forget: 'sent' only means the message was "
     "delivered to the device, not that the method succeeded. "
-    "Known methods: print_message(message: str). "
+    "Each device's description lists the methods it supports. "
+    "If it lists none, assume only print_message(message: str). "
     "Never invent device ids or method names."
 )
 
