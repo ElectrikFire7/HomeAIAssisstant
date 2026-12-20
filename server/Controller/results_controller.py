@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import BaseModel, Field, ValidationError
 
+from agent import agent
 from connection_manager import manager
 from task_store import Task, tasks
 
@@ -34,7 +35,20 @@ class Rejected(Exception):
     pass
 
 
-async def receive_file(websocket: WebSocket, header: ResultHeader) -> Path | None:
+def suffix_for(path: Path, content_type: str | None) -> str:
+    """File extension, going by the content; the device's type isn't trusted."""
+    with path.open("rb") as file:
+        start = file.read(8)
+    if start.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if start == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    return ".txt" if (content_type or "").startswith("text/") else ".bin"
+
+
+async def receive_file(
+    websocket: WebSocket, header: ResultHeader, device_id: str
+) -> Path | None:
     """Read binary chunks until the end frame. Returns the saved file, if any."""
     RESULTS_DIR.mkdir(exist_ok=True)
     part = RESULTS_DIR / f"{uuid4()}.part"
@@ -63,8 +77,12 @@ async def receive_file(websocket: WebSocket, header: ResultHeader) -> Path | Non
             raise Rejected("size mismatch")
         if not received:
             return None
-        # request_id was checked against the task store, so it is server-generated
-        return part.replace(RESULTS_DIR / header.request_id)
+        # both ids are server-generated: the device was authenticated and the
+        # request_id was checked against the task store
+        folder = RESULTS_DIR / device_id
+        folder.mkdir(exist_ok=True)
+        suffix = suffix_for(part, header.content_type)
+        return part.replace(folder / f"{header.request_id}{suffix}")
     finally:
         part.unlink(missing_ok=True)
 
@@ -103,10 +121,13 @@ async def results_endpoint(websocket: WebSocket) -> None:
                 raise Rejected("invalid result header")
             request_id = header.request_id
             task = owned_task(header, credentials.device_id)
-            path = await receive_file(websocket, header)
+            path = await receive_file(websocket, header, credentials.device_id)
 
             task.status, task.data, task.error = header.status, header.data, header.error
             task.content_type, task.file_path = header.content_type, path
+            if task.session_id and not task.queued:  # a retry mustn't repeat it
+                task.queued = True
+                agent.ingest(task)
             await websocket.send_json({"type": "stored", "request_id": request_id})
     except Rejected as e:
         await websocket.send_json(

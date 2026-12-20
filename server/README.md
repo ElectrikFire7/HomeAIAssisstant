@@ -25,6 +25,11 @@ the env vars `OLLAMA_HOST`, `OLLAMA_MODEL` and `OLLAMA_THINK`.
 | `GET /tasks/{request_id}` | Task status and result data |
 | `GET /tasks/{request_id}/file` | Download the file a task returned |
 | `POST /agent/chat` | Prompt the Ollama agent |
+| `GET /agent/inbox/{session_id}` | Collect the agent's replies to results that have since arrived |
+
+Files are saved as `results/<device_id>/<request_id>.<ext>`. When the result of a
+call made by the agent arrives, it is queued and shown to the model (images
+included, so the model needs vision support); the reply lands in that session's inbox.
 
 ## Class diagram
 

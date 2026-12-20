@@ -49,9 +49,11 @@ class ResultChannel:
                 pending = await self._queue.get()
             await self._ready.wait()
             try:
+                logger.info("Opening result channel %s", self._url)
                 async with websockets.connect(self._url) as ws:
                     await ws.send(json.dumps(self._credentials))
                     await ws.recv()  # ready
+                    logger.info("Result channel ready")
                     while True:
                         await self._send(ws, pending)
                         pending = None
@@ -71,6 +73,10 @@ class ResultChannel:
             "content_type": result.content_type,
             "size": len(result.content),
         }
+        logger.info(
+            "Uploading result %s: %s, %d file bytes",
+            result.request_id, result.status, len(result.content),
+        )
         await ws.send(json.dumps(header))
         for start in range(0, len(result.content), CHUNK_BYTES):
             await ws.send(result.content[start : start + CHUNK_BYTES])

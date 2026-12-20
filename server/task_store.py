@@ -18,6 +18,8 @@ class Task:
     error: str | None = None
     content_type: str | None = None
     file_path: Path | None = None
+    session_id: str | None = None  # set when the agent made the call
+    queued: bool = False  # already handed to the agent
     created_at: float = field(default_factory=time.monotonic)
 
 

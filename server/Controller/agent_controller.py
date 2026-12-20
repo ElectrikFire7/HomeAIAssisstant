@@ -18,3 +18,9 @@ async def chat(request: ChatRequest) -> dict:
         return await agent.chat(request.session_id, request.prompt)
     except Exception as e:  # Ollama down, model missing, etc.
         raise HTTPException(503, f"agent error: {e}")
+
+
+@agent_router.get("/agent/inbox/{session_id}")
+async def inbox(session_id: str) -> list[dict]:
+    """The agent's replies to results that arrived. Each is returned only once."""
+    return agent.collect(session_id)

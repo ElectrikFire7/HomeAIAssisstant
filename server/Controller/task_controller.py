@@ -68,6 +68,6 @@ async def get_task_file(request_id: str) -> FileResponse:
     # always a download: the content type comes from the device and isn't trusted
     return FileResponse(
         task.file_path,
-        filename=task.request_id,
+        filename=task.file_path.name,
         headers={"X-Content-Type-Options": "nosniff"},
     )

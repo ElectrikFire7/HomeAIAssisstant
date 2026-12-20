@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import socket
+import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 def execute(dispatcher: Dispatcher, message: Message) -> Result:
     """Runs on a worker thread. Never raises."""
+    started = time.monotonic()
+    logger.info("Running %r", message.key)
     try:
         value = dispatcher.dispatch(message)
         result = Result(message.request_id, "done", data=value)
@@ -25,6 +28,10 @@ def execute(dispatcher: Dispatcher, message: Message) -> Result:
             result.content = value.content
             result.content_type = value.content_type
         json.dumps(result.data)  # fail here rather than while sending
+        logger.info(
+            "Trigger %r finished in %.1fs (%d file bytes)",
+            message.key, time.monotonic() - started, len(result.content),
+        )
         return result
     except Exception as e:
         logger.exception("Trigger %r failed", message.key)
@@ -66,14 +73,15 @@ class HomeBotClient:
         self._results = ResultChannel(self._url.rstrip("/") + "/results")
         self._pool = ThreadPoolExecutor(max_workers=self._max_workers)
         logger.info("Registered triggers: %s", self._dispatcher.keys)
+        logger.info("Connecting to %s as %r", self._url, self._name)
         sender = asyncio.create_task(self._results.run())
         try:
             # iterating over connect() reconnects with backoff
             async for ws in websockets.connect(self._url):
                 try:
                     await self._session(ws)
-                except websockets.ConnectionClosed:
-                    pass
+                except websockets.ConnectionClosed as e:
+                    logger.warning("Server closed the connection: %s", e)
                 logger.warning("Connection lost, reconnecting")
                 await asyncio.sleep(1)
         finally:
@@ -83,6 +91,7 @@ class HomeBotClient:
     async def _session(self, ws) -> None:
         params = {"name": self._name, "description": self._description}
         params.update(self._identity)
+        logger.info("Connected, registering")
         await ws.send(json.dumps({"key": "register", "params": params}))
 
         reply = json.loads(await ws.recv())
@@ -99,6 +108,14 @@ class HomeBotClient:
             await self._handle(ws, message)
 
     async def _handle(self, ws, message: Message) -> None:
+        logger.info(
+            "Received %r with params %s (%s)",
+            message.key,
+            message.params,
+            f"request {message.request_id}"
+            if message.request_id
+            else "no request_id, so no result will be sent back",
+        )
         known = self._dispatcher.has(message.key)
         if not known:
             logger.warning("No trigger registered for key %r", message.key)
@@ -107,6 +124,7 @@ class HomeBotClient:
             if not known:
                 ack.update(status="rejected", error=f"unknown key {message.key!r}")
             await ws.send(json.dumps(ack))  # ack first, then start the work
+            logger.info("Acked request %s: %s", message.request_id, ack["status"])
         if known:
             task = asyncio.create_task(self._work(message))
             self._running.add(task)
@@ -117,5 +135,6 @@ class HomeBotClient:
             self._pool, execute, self._dispatcher, message
         )
         if message.request_id:  # broadcasts are fire-and-forget
+            logger.info("Queued result %s (%s)", result.request_id, result.status)
             self._results.put(result)
 
