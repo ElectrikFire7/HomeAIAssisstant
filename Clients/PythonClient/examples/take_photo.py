@@ -1,10 +1,14 @@
+import logging
 import threading
+import time
 from typing import Any
 
 from homebot_client import Media, MethodTrigger
 
 MAX_CAMERAS = 4  # indexes tried when none is given
 WARMUP_FRAMES = 5  # the first frames are often dark
+
+logger = logging.getLogger(__name__)
 
 
 class TakePhoto(MethodTrigger):
@@ -23,12 +27,15 @@ class TakePhoto(MethodTrigger):
         self._lock = threading.Lock()  # one capture at a time
 
     def methodCall(self, params: Any) -> Media:
+        logger.info("take_photo: called with %s", params)
+        started = time.monotonic()
         import cv2  # here, so the other examples run without OpenCV
 
         camera = params.get("camera")
         indexes = range(MAX_CAMERAS) if camera is None else [int(camera)]
         with self._lock:
             for index in indexes:
+                logger.info("take_photo: trying camera %d", index)
                 frame = self._capture(cv2, index)
                 if frame is not None:
                     break
@@ -39,8 +46,13 @@ class TakePhoto(MethodTrigger):
         if not ok:
             raise RuntimeError("could not encode the picture")
         height, width = frame.shape[:2]
+        content = jpeg.tobytes()
+        logger.info(
+            "take_photo: got %dx%d from camera %d, %d KB, took %.1fs",
+            width, height, index, len(content) // 1024, time.monotonic() - started,
+        )
         return Media(
-            content=jpeg.tobytes(),
+            content=content,
             content_type="image/jpeg",
             data={"camera": index, "width": width, "height": height},
         )
@@ -51,10 +63,14 @@ class TakePhoto(MethodTrigger):
         device = cv2.VideoCapture(index)
         try:
             if not device.isOpened():
+                logger.warning("take_photo: camera %d could not be opened", index)
                 return None
             for _ in range(WARMUP_FRAMES):
                 device.read()
             ok, frame = device.read()
-            return frame if ok else None
+            if not ok:
+                logger.warning("take_photo: camera %d opened but gave no picture", index)
+                return None
+            return frame
         finally:
             device.release()  # don't keep the camera light on
