@@ -10,7 +10,8 @@ can call devices from natural-language prompts.
     python App.py
 
 Serves on `http://0.0.0.0:8000` (docs at `/docs`). The agent is configured with
-the env vars `OLLAMA_HOST`, `OLLAMA_MODEL` and `OLLAMA_THINK`.
+the env vars `OLLAMA_HOST`, `OLLAMA_MODEL`, `OLLAMA_THINK` (default `1`) and
+`OLLAMA_NUM_CTX` (context window, default `16384`).
 
 ## Endpoints
 
@@ -24,12 +25,17 @@ the env vars `OLLAMA_HOST`, `OLLAMA_MODEL` and `OLLAMA_THINK`.
 | `POST /devices/{id}/call` | Call a method on one device; returns when acked |
 | `GET /tasks/{request_id}` | Task status and result data |
 | `GET /tasks/{request_id}/file` | Download the file a task returned |
+| `GET /` | Chat page: prompts, replies, device calls and results |
 | `POST /agent/chat` | Prompt the Ollama agent |
-| `GET /agent/inbox/{session_id}` | Collect the agent's replies to results that have since arrived |
+| `GET /agent/history/{session_id}` | Chat entries shown on that page |
+| `GET /agent/inbox/{session_id}` | Collect final answers given after waiting for devices |
+| `POST /agent/stop/{session_id}` | Stop the running job |
 
 Files are saved as `results/<device_id>/<request_id>.<ext>`. When the result of a
-call made by the agent arrives, it is queued and shown to the model (images
-included, so the model needs vision support); the reply lands in that session's inbox.
+call made by the agent arrives, it is shown in the chat. Once every result of a
+step is in, the job resumes: the model sees them (images included, so it needs
+vision support) and either makes more calls or gives its final answer. A job
+has at most 6 device steps, and waits up to 120 s for each.
 
 ## Class diagram
 

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HomeBot</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column;
+         font: 15px/1.5 system-ui, sans-serif; background: #111418; color: #e6e8eb; }
+  header, form { display: flex; gap: 8px; padding: 10px 16px; background: #1a1f26; }
+  header { align-items: center; justify-content: space-between; }
+  main { flex: 1; overflow-y: auto; padding: 16px; display: flex;
+         flex-direction: column; gap: 10px; }
+  .entry { max-width: min(720px, 90%); padding: 10px 14px; border-radius: 12px;
+           background: #222933; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .user { align-self: flex-end; background: #2b4c7e; }
+  .result { border-left: 3px solid #4caf82; }
+  .error { border-left: 3px solid #e06c75; }
+  .label { font-size: 12px; color: #9aa4b2; }
+  .entry img { display: block; max-width: 100%; margin-top: 8px; border-radius: 8px; }
+  textarea, input, button { font: inherit; color: inherit; background: #111418;
+         border: 1px solid #39424f; border-radius: 8px; padding: 8px 12px; }
+  textarea { flex: 1; resize: none; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { padding: 0 16px; min-height: 1.5em; color: #9aa4b2; }
+</style>
+</head>
+<body>
+<header>
+  <strong>HomeBot</strong>
+  <label class="label">Chat <input id="session" value="default" size="14"></label>
+</header>
+<main id="log"></main>
+<div id="status"><span id="waiting"></span> <button id="stop" type="button" hidden>Stop</button></div>
+<form id="form">
+  <textarea id="prompt" rows="2" placeholder="Ask the agent (Enter to send)"></textarea>
+  <button id="send">Send</button>
+</form>
+<script>
+const $ = (id) => document.getElementById(id);
+let session = localStorage.getItem("session") || "default";
+let shown = 0;      // entries already on screen
+let server = null;  // changes when the server restarts
+let loading = false;
+
+$("session").value = session;
+
+function reset() {
+  shown = 0;
+  $("log").replaceChildren();
+}
+
+// textContent only: replies and device data must never be read as HTML
+function add(parent, tag, text, className) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  if (className) element.className = className;
+  parent.append(element);
+  return element;
+}
+
+function render(entry) {
+  const box = add($("log"), "div", "", "entry " + entry.role);
+  if (entry.label) add(box, "div", entry.label, "label");
+  if (entry.text) add(box, "div", entry.text);
+  for (const call of entry.tool_calls || []) {
+    add(box, "div", `→ ${call.tool} ${JSON.stringify(call.arguments)}`, "label");
+  }
+  if (entry.file) {
+    if (/\.(jpg|png)$/.test(entry.file.name)) {
+      const image = add(box, "img", "");
+      image.alt = entry.file.name;
+      image.onload = () => image.scrollIntoView({ block: "end" });
+      image.src = entry.file.url;
+    } else {
+      add(box, "a", entry.file.name).href = entry.file.url;
+    }
+  }
+  box.scrollIntoView({ block: "end" });
+}
+
+async function refresh() {
+  if (loading) return;
+  loading = true;
+  const asked = session;
+  try {
+    const url = `/agent/history/${encodeURIComponent(asked)}?after=${shown}`;
+    const data = await (await fetch(url)).json();
+    if (asked !== session) return;
+    if (server && server !== data.server) {
+      server = data.server;
+      reset();  // the next refresh loads from the start
+      return;
+    }
+    server = data.server;
+    data.entries.forEach(render);
+    shown += data.entries.length;
+    showWaiting(data.waiting);
+  } catch {
+    // server restarting; try again on the next tick
+  } finally {
+    loading = false;
+  }
+}
+
+let sending = false;
+let busy = false;  // the session has a job running
+
+function showWaiting(waiting) {
+  busy = waiting !== null;
+  $("waiting").textContent = busy ? `Waiting for ${waiting || "results"}…` : "";
+  $("stop").hidden = !busy;
+  $("send").disabled = sending || busy;
+}
+
+$("stop").onclick = async () => {
+  await fetch(`/agent/stop/${encodeURIComponent(session)}`, { method: "POST" });
+  refresh();
+};
+
+$("session").onchange = () => {
+  session = $("session").value.trim() || "default";
+  $("session").value = session;
+  localStorage.setItem("session", session);
+  reset();
+  refresh();
+};
+
+$("form").onsubmit = async (event) => {
+  event.preventDefault();
+  const prompt = $("prompt").value.trim();
+  if (!prompt || $("send").disabled) return;
+  $("prompt").value = "";
+  sending = true;
+  $("send").disabled = true;
+  $("waiting").textContent = "Thinking…";
+  try {
+    const response = await fetch("/agent/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, session_id: session }),
+    });
+    // failures are recorded in the chat by the server
+    $("waiting").textContent = response.ok ? "" : `Request failed (${response.status})`;
+  } catch {
+    $("waiting").textContent = "Cannot reach the server";
+  }
+  sending = false;
+  $("send").disabled = busy;
+  refresh();
+};
+
+$("prompt").onkeydown = (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    $("form").requestSubmit();
+  }
+};
+
+setInterval(refresh, 1500);
+refresh();
+</script>
+</body>
+</html>
