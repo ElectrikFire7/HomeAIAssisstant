@@ -6,8 +6,8 @@
 #include "ServoMethod.h"
 
 // Fill these in before uploading. Don't commit your real WiFi password.
-const char* WIFI_SSID = "Ghadi detergent 5G";
-const char* WIFI_PASSWORD = "gadha508";
+const char* WIFI_SSID = "your wifi";
+const char* WIFI_PASSWORD = "your wifi password";
 const char* SERVER_HOST = "192.168.1.12";  // LAN IP of the PC running the server
 const uint16_t SERVER_PORT = 8000;
 
