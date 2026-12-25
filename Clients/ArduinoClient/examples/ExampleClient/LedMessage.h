@@ -19,13 +19,17 @@ class LedMessage : public MethodTrigger {
 
   Result methodCall(JsonVariantConst params) override {
     const char* message = params["message"];
-    if (!message || !*message) return Result::fail("'message' must be a non-empty string");
-    if (strlen(message) >= sizeof(text_)) return Result::fail("'message' is too long");
+    Serial.println("led: called");
+    if (!message || !*message) return reject("'message' must be a non-empty string");
+    if (strlen(message) >= sizeof(text_)) return reject("'message' is too long");
 
     size_t i = 0;
     for (; message[i]; i++) text_[i] = toupper(static_cast<unsigned char>(message[i]));
     text_[i] = '\0';
 
+    Serial.print("led: scrolling \"");
+    Serial.print(text_);
+    Serial.println("\"");
     x_ = MATRIX_WIDTH;  // start just off the right edge
     drawFrame();
     return Result::pending();
@@ -35,6 +39,7 @@ class LedMessage : public MethodTrigger {
     if (millis() - drawnAt_ < FRAME_MS) return Result::pending();
     // done once the last character has left on the left
     if (--x_ < -static_cast<int>(strlen(text_)) * CHAR_WIDTH) {
+      Serial.println("led: finished scrolling");
       Result result = Result::ok();
       result.data["text"] = static_cast<const char*>(text_);
       return result;
@@ -47,6 +52,12 @@ class LedMessage : public MethodTrigger {
   static const int MATRIX_WIDTH = 12;
   static const int CHAR_WIDTH = 5;  // Font_5x7
   static const unsigned long FRAME_MS = 100;
+
+  Result reject(const char* reason) {
+    Serial.print("led: rejected, ");
+    Serial.println(reason);
+    return Result::fail(reason);
+  }
 
   void drawFrame() {
     matrix_.beginDraw();

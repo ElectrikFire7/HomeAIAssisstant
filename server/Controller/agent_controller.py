@@ -1,10 +1,16 @@
+import asyncio
+import logging
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+import stt
 from agent import agent
+
+logger = logging.getLogger("uvicorn.error")
+MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
 agent_router = APIRouter(tags=["agent"])
 
@@ -23,6 +29,39 @@ async def chat(request: ChatRequest) -> dict:
         return await agent.chat(request.session_id, request.prompt)
     except Exception as e:  # Ollama down, model missing, etc.
         raise HTTPException(503, f"agent error: {e}")
+
+
+@agent_router.post("/agent/voice/{session_id}")
+async def voice(session_id: str, request: Request) -> dict:
+    """The request body is a recording. It is turned into text and sent as a prompt."""
+    audio = await request.body()
+    logger.info(
+        "Voice: %d bytes of %s for session %r",
+        len(audio),
+        request.headers.get("content-type", "unknown type"),
+        session_id,
+    )
+    if not audio:
+        raise HTTPException(400, "no audio received")
+    if len(audio) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "recording is too long")
+    if agent.waiting_for(session_id) is not None:
+        raise HTTPException(409, "still working on the last request")
+
+    try:
+        text = await asyncio.to_thread(stt.transcribe, audio)
+    except Exception as e:  # missing library, bad audio, model download failed
+        logger.exception("Voice: transcription failed")
+        raise HTTPException(500, f"could not transcribe: {e}")
+    logger.info("Voice: heard %r", text)
+    if not text:
+        raise HTTPException(422, "no speech heard")
+
+    try:
+        result = await agent.chat(session_id, text)
+    except Exception as e:
+        raise HTTPException(503, f"agent error: {e}")
+    return {"text": text, **result}
 
 
 @agent_router.get("/agent/inbox/{session_id}")

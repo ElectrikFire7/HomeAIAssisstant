@@ -35,9 +35,9 @@ class DriveMethod : public MethodTrigger {
       run(1, 1);
     } else if (strcmp(direction, "back") == 0) {
       run(-1, -1);
-    } else if (strcmp(direction, "left") == 0) {
-      run(-1, 1);
     } else if (strcmp(direction, "right") == 0) {
+      run(-1, 1);
+    } else if (strcmp(direction, "left") == 0) {
       run(1, -1);
     } else {
       return reject("'direction' must be forward, back, left or right");

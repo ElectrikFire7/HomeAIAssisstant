@@ -22,6 +22,7 @@ class WebSocket {
     close();
     if (!client_.connect(host, port)) {
       client_.stop();  // frees the socket on the WiFi module
+      reason_ = "TCP connect failed (wrong IP/port, server down, or firewall)";
       return false;
     }
     char request[256];
@@ -33,8 +34,17 @@ class WebSocket {
                      "Sec-WebSocket-Key: SG9tZUJvdEFyZHVpbm8xIQ==\r\n"
                      "Sec-WebSocket-Version: 13\r\n\r\n",
                      path, host, static_cast<unsigned>(port));
-    if (n <= 0 || n >= static_cast<int>(sizeof(request)) ||
-        !writeAll(reinterpret_cast<const uint8_t*>(request), n) || !readUpgrade()) {
+    if (n <= 0 || n >= static_cast<int>(sizeof(request))) {
+      client_.stop();
+      reason_ = "upgrade request too long";
+      return false;
+    }
+    if (!writeAll(reinterpret_cast<const uint8_t*>(request), n)) {
+      client_.stop();
+      reason_ = "could not send the upgrade request";
+      return false;
+    }
+    if (!readUpgrade()) {  // sets reason_
       client_.stop();
       return false;
     }
@@ -45,8 +55,14 @@ class WebSocket {
     return true;
   }
 
-  void close() {
-    if (open_) client_.stop();
+  // Why the connection last closed, for the log.
+  const char* closeReason() const { return reason_; }
+
+  void close(const char* reason = "closed by this side") {
+    if (open_) {
+      client_.stop();
+      reason_ = reason;
+    }
     open_ = false;
     length_ = consumed_ = 0;
     skip_ = 0;
@@ -89,7 +105,7 @@ class WebSocket {
     if (available <= 0) {
       if (millis() - lastCheck_ >= 1000) {
         lastCheck_ = millis();
-        if (!client_.connected()) close();
+        if (!client_.connected()) close("TCP connection lost (server gone, WiFi or router dropped it)");
       }
       return;
     }
@@ -125,7 +141,7 @@ class WebSocket {
       } else if (size == 127) {
         if (length_ < 10) return false;
         if (buffer_[2] || buffer_[3] || buffer_[4] || buffer_[5]) {
-          close();
+          close("frame larger than 4 GB");
           return false;
         }
         size = (static_cast<uint32_t>(buffer_[6]) << 24) |
@@ -135,7 +151,7 @@ class WebSocket {
       }
       // a server never masks, and never needs to fragment what it sends us
       if (masked || !final || opcode == 0) {
-        close();
+        close("unsupported frame (masked or fragmented)");
         return false;
       }
       if (size > HOMEBOT_MAX_MESSAGE) {
@@ -153,7 +169,9 @@ class WebSocket {
       }
       if (opcode == 0x8) {  // close
         sendFrame(0x8, payload, size >= 2 ? 2 : 0);
-        close();
+        snprintf(closeText_, sizeof(closeText_), "server sent a close frame, code %u",
+                 size >= 2 ? static_cast<unsigned>((payload[0] << 8) | payload[1]) : 0u);
+        close(closeText_);
         return false;
       }
       if (opcode == 0x9) sendFrame(0xA, payload, size);  // ping -> pong
@@ -186,7 +204,7 @@ class WebSocket {
         sent++;
       }
       if (!writeAll(frame_, used)) {
-        close();
+        close("write to the server failed");
         return false;
       }
       used = 0;
@@ -202,6 +220,7 @@ class WebSocket {
   bool readUpgrade() {
     char status[16] = {};
     size_t statusLength = 0;
+    size_t received = 0;
     uint8_t ending = 0;  // how much of "\r\n\r\n" has been seen
     unsigned long start = millis();
     while (millis() - start < 5000) {
@@ -211,19 +230,33 @@ class WebSocket {
       }
       int c = client_.read();
       if (c < 0) continue;
+      received++;
       if (statusLength < sizeof(status) - 1) status[statusLength++] = c;
       if (c == (ending % 2 ? '\n' : '\r')) {
         ending++;
       } else {
         ending = c == '\r' ? 1 : 0;
       }
-      if (ending == 4) return strstr(status, " 101") != nullptr;
+      if (ending == 4) {
+        if (strstr(status, " 101")) return true;
+        for (char& ch : status) {
+          if (ch == '\r' || ch == '\n') ch = '\0';
+        }
+        snprintf(closeText_, sizeof(closeText_), "upgrade refused, server said \"%s\"", status);
+        reason_ = closeText_;
+        return false;
+      }
     }
+    snprintf(closeText_, sizeof(closeText_), "no upgrade reply in 5 s (%u bytes received)",
+             static_cast<unsigned>(received));
+    reason_ = closeText_;
     return false;
   }
 
   WiFiClient client_;
   bool open_ = false;
+  const char* reason_ = "never opened";
+  char closeText_[48] = {};
   uint8_t buffer_[HOMEBOT_MAX_MESSAGE + 10];
   size_t length_ = 0;    // bytes held in buffer_
   size_t consumed_ = 0;  // bytes of the message last handed out

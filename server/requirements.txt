@@ -1,3 +1,4 @@
 fastapi==0.165.2
 uvicorn[standard]==0.55.0
 ollama
+faster-whisper

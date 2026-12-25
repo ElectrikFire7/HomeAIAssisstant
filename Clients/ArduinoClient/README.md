@@ -68,5 +68,8 @@ upload reads from offset 0 again.
 - A pending result is lost if the board resets.
 - Plain `ws://` only.
 
-To change the message or trigger limit, define `HOMEBOT_MAX_MESSAGE` or
-`HOMEBOT_MAX_TRIGGERS` before `#include <HomeBot.h>`.
+The description passed to `HomeBotClient` should stay under about 550 characters,
+so the registration fits in the 768-byte send buffer.
+
+To change the message, send-buffer or trigger limit, define `HOMEBOT_MAX_MESSAGE`,
+`HOMEBOT_MAX_SEND` or `HOMEBOT_MAX_TRIGGERS` before `#include <HomeBot.h>`.
